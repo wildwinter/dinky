@@ -9,6 +9,9 @@ Entries before 0.2.2 are not documented here - see the [git history](https://git
 
 ## [Unreleased]
 
+### Changed
+- **macOS: the next update needs downloading by hand, just this once.** Dinky's Apple Developer ID is changing, and macOS won't let a copy signed with the old one install a release signed with the new one. From this version, a Mac copy that finds a newer release tells you so and opens the download page, rather than failing quietly. Once you've replaced your copy, updates install themselves again. Windows is unaffected.
+
 ### Fixed
 - The start screen no longer offers "Select Dink Compiler Path...". The Dink compiler has been bundled with Dinky for some time, and the button no longer did anything, but it made it look as though the compiler was missing.
 

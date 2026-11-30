@@ -1,8 +1,9 @@
-import { app, dialog, BrowserWindow, ipcMain } from 'electron'
+import { app, dialog, BrowserWindow, ipcMain, shell } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import electronUpdater from 'electron-updater'
 import { safeSend } from './utils'
+import { needsManualUpdate, readSigningTeam } from './signing-team'
 
 const { autoUpdater, CancellationToken } = electronUpdater
 
@@ -39,6 +40,46 @@ autoUpdater.autoInstallOnAppQuit = true
 // has stalled silently on Windows, and across an Electron bump it downloads nearly
 // everything anyway. No-op on macOS (Squirrel.Mac always fetches the whole zip).
 autoUpdater.disableDifferentialDownload = true
+
+// macOS installs an update only if the same Apple team signed it. Dinky moved to
+// a new Apple Developer account at the end of 2026, so a copy signed by the old
+// team can't install any later release: it never downloads, and offers the
+// download page instead. Copies signed by the new team update as usual, so this
+// stays in for good.
+const RETIRED_MAC_TEAMS = ['A7HXMLK272']
+const DOWNLOAD_URL = 'https://github.com/wildwinter/dinky/releases/latest'
+let manualOnly = false       // true once we know a retired team signed this copy
+let manualAvailable = null   // the newer version the feed last reported, in manual mode
+let manualOffered = null     // the version already offered unasked, this run
+// Settles once this copy's own signature has been read; every check waits for it.
+const teamChecked = (app.isPackaged && process.platform === 'darwin')
+    ? readSigningTeam(app.getPath('exe')).then((team) => {
+        manualOnly = needsManualUpdate(team, RETIRED_MAC_TEAMS)
+        if (!manualOnly) return
+        // Nothing is ever downloaded in this mode, so there is nothing to install on quit either.
+        autoUpdater.autoInstallOnAppQuit = false
+        writeLog('info', [`manual update: this copy is signed by team ${team}, which Dinky has left; it will offer the download page instead of installing`])
+    })
+    : Promise.resolve()
+
+// Tell the user a newer version is out and offer the download page: all this
+// copy can do when a retired team signed it.
+async function offerManualUpdate(win, info, unasked) {
+    const { response } = await dialog.showMessageBox(win, {
+        type: 'info',
+        buttons: ['Open the Download Page', 'Later'],
+        // Nobody asked for the background one, so Return dismisses it.
+        defaultId: unasked ? 1 : 0,
+        cancelId: 1,
+        message: `Dinky ${info.version} is available`,
+        detail: `This copy can't install the update for you, because Dinky's Apple Developer ID has changed. Sorry, it won't happen again!
+
+Download Dinky ${info.version} and replace this copy with it. After that, updates install themselves again.`
+    })
+    if (response !== 0) return
+    writeLog('info', [`manual update: opening ${DOWNLOAD_URL} for ${info.version}`])
+    await shell.openExternal(DOWNLOAD_URL).catch((err) => writeLog('error', ["manual update: the download page didn't open -", err]))
+}
 
 autoUpdater.on('error', (err) => {
     console.error('AutoUpdater error:', err?.message || err)
@@ -107,6 +148,9 @@ function beginDownload(info, attempts) {
 }
 
 autoUpdater.on('update-available', (info) => {
+    // This copy can't install it (a retired team signed it): note the version, and
+    // whoever ran the check offers the download page.
+    if (manualOnly) { manualAvailable = info; return }
     if (download || updateDownloaded) return // already downloading it, or already have it
     beginDownload(info, 0)
 })
@@ -230,7 +274,15 @@ let periodicCheck = null
 
 export function startBackgroundUpdateCheck() {
     if (!app.isPackaged) return
-    const check = () => autoUpdater.checkForUpdates().catch((err) => {
+    const check = () => teamChecked.then(() => autoUpdater.checkForUpdates()).then(() => {
+        // A copy that can't install the update says so once per run and version, not every six hours.
+        const found = manualAvailable
+        if (!manualOnly || !found || manualOffered === found.version) return
+        manualOffered = found.version
+        writeLog('info', [`manual update: ${found.version} is available; offering the download page`])
+        const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
+        if (win) return offerManualUpdate(win, found, true)
+    }).catch((err) => {
         console.error('AutoUpdater background check failed:', err?.message || err)
     })
     check()
@@ -279,6 +331,25 @@ export async function manualCheckForUpdates(win) {
     }
 
     try {
+        await teamChecked
+        if (manualOnly) {
+            // This copy can't install an update: say what the feed has, and offer the download page.
+            manualAvailable = null
+            await autoUpdater.checkForUpdates()
+            if (manualAvailable) {
+                manualOffered = manualAvailable.version
+                await offerManualUpdate(parent, manualAvailable, false)
+            } else {
+                await dialog.showMessageBox(parent, {
+                    type: 'info',
+                    message: "You're on the latest version.",
+                    detail: `Dinky ${app.getVersion()} is up to date.`,
+                    buttons: ['OK']
+                })
+            }
+            lastBackgroundError = null
+            return
+        }
         // A manual check starts a fresh retry cycle: if the last one gave up, this is the user asking again.
         await autoUpdater.checkForUpdates()
         // With autoDownload off, `update-available` (fired during the await) starts the managed
