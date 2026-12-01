@@ -84,6 +84,8 @@ In standard Ink, lines are anonymous. In Dink, **every line gets a unique, stabl
 
 These IDs are the "golden thread" connecting your script to your audio files, localisation spreadsheets, and game engine.
 
+Each ID starts with the name of the file its line was written in, so rename Ink files from inside Dinky, not in Explorer or Finder. See [How to rename an Ink file](doc/renaming-files.md).
+
 ---
 
 ## Using Dinky
