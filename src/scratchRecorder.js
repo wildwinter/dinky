@@ -24,6 +24,7 @@ let updateTestAudioButton;
 let playTestAudio;
 let getLoadedInkFiles;  // () => Map<path, fileObj>
 let getCurrentFilePath; // () => string
+let getIdsVisible;      // () => boolean - is Show IDs on (IDs are text on their lines)
 let onRecordingComplete; // () => void - called after a successful scratch recording
 
 /**
@@ -39,6 +40,7 @@ export function initScratchRecorder(deps) {
     playTestAudio = deps.playTestAudio;
     getLoadedInkFiles = deps.getLoadedInkFiles;
     getCurrentFilePath = deps.getCurrentFilePath;
+    getIdsVisible = deps.getIdsVisible || (() => false);
     onRecordingComplete = deps.onRecordingComplete;
 
     recordingOverlay = document.getElementById('recording-overlay');
@@ -548,7 +550,8 @@ async function startRecordingScratch() {
     const model = editor.getModel();
     if (!position || !model) return;
 
-    const lineId = idManager.getIdForLine(position.lineNumber);
+    // With Show IDs on, the ID is text on the line, not a decoration.
+    const lineId = idManager.getLineIdAndText(position.lineNumber, getIdsVisible()).id;
     if (!lineId) return;
 
     const lineNumber = position.lineNumber;
@@ -732,7 +735,9 @@ async function startRecordingScratch() {
             audioCtx.close();
 
             // Compute hash from the dialogue text of the current line
-            const lineContent = model.getLineContent(lineNumber);
+            // The line without its #id: tag, so the hash is the same whether
+            // or not IDs are shown.
+            const lineContent = idManager.getLineIdAndText(lineNumber, getIdsVisible()).text;
             const dialogueText = extractDialogueText(lineContent);
             const hashCode = generateHashFromText(dialogueText);
 

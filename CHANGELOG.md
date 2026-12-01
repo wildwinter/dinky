@@ -12,6 +12,9 @@ Entries before 0.2.2 are not documented here - see the [git history](https://git
 ### Added
 - Documentation: [How to rename an Ink file](doc/renaming-files.md). Rename from inside Dinky and then run Edit > Refresh Out-of-Date IDs; a rename made in Explorer or Finder can leave audio files out of step with their lines.
 
+### Fixed
+- Audio now works with View > Show IDs on. The toolbar shows a line's audio status and lets you play it and set its Re-record flag, the gutter shows each line's ID chip and play button, and scratch recording works. Before, Dinky found no audio for any line while IDs were shown.
+
 ## [0.5.9] - 2026-11-30
 
 ### Changed

@@ -1702,6 +1702,8 @@ function enterShowIds() {
     if (viewState) editor.restoreViewState(viewState);
     idManager.clear(); // IDs are inline text now, not decorations
     idsVisible = true;
+    updateTestAudioButton(); // the toolbar now reads the line's ID from its text
+    refreshAudioGlyphs();    // and the gutter chips are rebuilt from the text too
 }
 
 function exitShowIds() {
@@ -1713,6 +1715,7 @@ function exitShowIds() {
     editor.setValue(cleanContent);
     isUpdatingContent = false;
     if (viewState) editor.restoreViewState(viewState);
+    idManager.clearInlineChips();
     idManager.setupDecorations(extractedIds);
     idsVisible = false;
     // Restore the clean in-memory baseline so dirty tracking stays consistent.
@@ -2490,7 +2493,9 @@ async function updateTestAudioButton() {
         return;
     }
 
-    const lineId = idManager.getIdForLine(position.lineNumber);
+    // With Show IDs on, the ID is text on the line, not a decoration; read it
+    // from there, and compare the audio against the line without its tag.
+    const { id: lineId, text: lineContent } = idManager.getLineIdAndText(position.lineNumber, idsVisible);
     if (!lineId) {
         currentAudioFilePath = null;
         setTestAudioEnabled(false);
@@ -2509,9 +2514,7 @@ async function updateTestAudioButton() {
         let statusText = result.status || '';
         let colorHex = result.color;
         let isOutOfDate = false;
-        const model = editor.getModel();
-        if (model) {
-            const lineContent = model.getLineContent(position.lineNumber);
+        {
             const dialogueText = extractDialogueText(lineContent);
             if (dialogueText) {
                 const currentHash = generateHashFromText(dialogueText);
@@ -2581,6 +2584,25 @@ async function refreshAudioGlyphs() {
     const model = editor.getModel();
     if (!model) return;
 
+    // With Show IDs on, the IDs are text on their lines and nothing is tracked
+    // as a decoration, so build the chips from the text.
+    if (idsVisible) {
+        const { cleanContent, extractedIds } = idManager.extractIds(model.getValue());
+        const cleanLines = cleanContent.split('\n');
+        const chips = extractedIds.map(({ lineIndex, id }) => ({
+            line: lineIndex + 1,
+            id,
+            isDialogue: isDinkDialogueLine(cleanLines[lineIndex])
+        }));
+        const statusMap = chips.length > 0
+            ? await window.electronAPI.getBulkAudioStatus(chips.map(c => c.id))
+            : {};
+        // Show IDs may have been turned off, or the file switched, meanwhile.
+        if (!idsVisible || editor.getModel() !== model) return;
+        idManager.setInlineChips(chips, statusMap);
+        return;
+    }
+
     // Collect all line IDs from tracked decorations (not ALL model decorations)
     const lineIds = [];
     const linesWithIds = new Set();
@@ -2600,6 +2622,7 @@ async function refreshAudioGlyphs() {
 
     // Fetch audio status for all IDs in one call
     const audioStatusMap = await window.electronAPI.getBulkAudioStatus(lineIds);
+    if (idsVisible) return; // Show IDs came on meanwhile: the chips are built above
 
     // Only check dialogue status for lines that have IDs (not every line in the file)
     const dialogueLines = new Set();
@@ -2632,6 +2655,7 @@ initScratchRecorder({
     playTestAudio,
     getLoadedInkFiles: () => loadedInkFiles,
     getCurrentFilePath: () => currentFilePath,
+    getIdsVisible: () => idsVisible,
     onRecordingComplete: () => checkSyntax(),
 });
 

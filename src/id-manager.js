@@ -49,6 +49,12 @@ export class IdPreservationManager {
         this.getAudioPathForId = null;
         // We use a specific decoration key to track our IDs
         this.decorationCollection = editor.createDecorationsCollection();
+        // While Show IDs is on, the IDs are text on their lines and nothing is
+        // tracked above. These are gutter chips only, for the audio status and
+        // the play button; they are never written back to the file.
+        // Map<DecorationId, InkIdString>
+        this.inlineChipToId = new Map();
+        this.inlineChipCollection = editor.createDecorationsCollection();
 
         // Listen for clicks on the glyph margin
         this.editor.onMouseDown((e) => {
@@ -60,8 +66,8 @@ export class IdPreservationManager {
                 // Check for our decorations on this line
                 const decorations = model.getLineDecorations(lineNumber);
                 for (const dec of decorations) {
-                    if (this.decorationToId.has(dec.id)) {
-                        const inkId = this.decorationToId.get(dec.id);
+                    const inkId = this.decorationToId.get(dec.id) || this.inlineChipToId.get(dec.id);
+                    if (inkId) {
 
                         // If this line has audio, play it and move cursor to this line
                         if (this.audioStatusMap[inkId] && this.playAudioForLine) {
@@ -292,6 +298,33 @@ export class IdPreservationManager {
     clear() {
         this.decorationCollection.clear();
         this.decorationToId.clear();
+        this.clearInlineChips();
+    }
+
+    /**
+     * Show gutter chips for IDs that are text on their lines (Show IDs is on),
+     * replacing any shown before.
+     * @param {Array<{line: number, id: string, isDialogue: boolean}>} chips - line is 1-based
+     * @param {Object} audioStatusMap { lineId: { status, color, path } }
+     */
+    setInlineChips(chips, audioStatusMap) {
+        this.audioStatusMap = audioStatusMap || {};
+        const model = this.editor.getModel();
+        if (!model) return;
+        const decorations = chips.map(({ line, id, isDialogue }) => ({
+            range: this._singleLineRange(model, line),
+            options: this._getDecorationOptions(id, isDialogue && !!this.audioStatusMap[id])
+        }));
+        this.inlineChipToId.clear();
+        const decorationIds = this.inlineChipCollection.set(decorations);
+        for (let i = 0; i < decorationIds.length; i++) {
+            this.inlineChipToId.set(decorationIds[i], chips[i].id);
+        }
+    }
+
+    clearInlineChips() {
+        this.inlineChipCollection.clear();
+        this.inlineChipToId.clear();
     }
 
     /**
@@ -309,6 +342,22 @@ export class IdPreservationManager {
             }
         }
         return null;
+    }
+
+    /**
+     * A line's ID and its text without the #id: tag, whichever way the ID is
+     * held: as a hidden decoration (the normal case), or, when `inlineIds` is
+     * true (Show IDs is on), as literal text on the line.
+     * @returns {{ id: string|null, text: string }}
+     */
+    getLineIdAndText(lineNumber, inlineIds = false) {
+        const model = this.editor.getModel();
+        if (!model) return { id: null, text: '' };
+        const text = model.getLineContent(lineNumber);
+        const tracked = this.getIdForLine(lineNumber);
+        if (tracked || !inlineIds) return { id: tracked, text };
+        const { cleanContent, extractedIds } = this.extractIds(text);
+        return { id: extractedIds.length ? extractedIds[0].id : null, text: cleanContent };
     }
 
     /**

@@ -274,3 +274,85 @@ describe('IDs stranded on markers and case labels', () => {
         assert.lengthOf(keep, 2);
     });
 });
+
+// The audio toolbar asks for the current line's ID. With Show IDs on, the IDs
+// are text on the line and nothing is tracked as a decoration, so the toolbar
+// used to find no ID and show no audio for any line.
+describe('IdPreservationManager.getLineIdAndText', () => {
+    const lineIdAndText = (line, trackedId, inlineIds) => {
+        const fake = {
+            editor: { getModel: () => ({ getLineContent: () => line }) },
+            getIdForLine: () => trackedId,
+            extractIds: IdPreservationManager.prototype.extractIds
+        };
+        return IdPreservationManager.prototype.getLineIdAndText.call(fake, 1, inlineIds);
+    };
+
+    it('uses the tracked ID when IDs are hidden', () => {
+        assert.deepEqual(lineIdAndText("USEC: Hello, ma'am.", 'Intro_Scene00_1N6U', false),
+            { id: 'Intro_Scene00_1N6U', text: "USEC: Hello, ma'am." });
+    });
+
+    it('reads the ID from the line when IDs are shown, and gives the text without it', () => {
+        assert.deepEqual(lineIdAndText("USEC: Hello, ma'am. #id:Intro_Scene00_1N6U", null, true),
+            { id: 'Intro_Scene00_1N6U', text: "USEC: Hello, ma'am." });
+    });
+
+    it('does not read an ID from the text while IDs are hidden', () => {
+        assert.deepEqual(lineIdAndText('USEC: Hello. #id:Intro_Scene00_1N6U', null, false),
+            { id: null, text: 'USEC: Hello. #id:Intro_Scene00_1N6U' });
+    });
+
+    it('gives no ID for a shown line that has none', () => {
+        assert.deepEqual(lineIdAndText('-> END', null, true), { id: null, text: '-> END' });
+    });
+});
+
+// With Show IDs on there are no tracked IDs, so the gutter chips (audio status
+// and play button) are built from the IDs written on the lines.
+describe('IdPreservationManager.setInlineChips', () => {
+    const makeFake = () => {
+        const shown = [];
+        return {
+            shown,
+            editor: { getModel: () => ({}) },
+            inlineChipToId: new Map(),
+            inlineChipCollection: {
+                set: (decs) => { shown.length = 0; shown.push(...decs); return decs.map((_, i) => 'dec' + i); },
+                clear: () => { shown.length = 0; }
+            },
+            _singleLineRange: (_model, line) => line,
+            _getDecorationOptions: (id, hasAudio) => ({ id, hasAudio })
+        };
+    };
+    const setInlineChips = (fake, chips, statusMap) =>
+        IdPreservationManager.prototype.setInlineChips.call(fake, chips, statusMap);
+
+    it('gives a play chip only to dialogue lines that have audio', () => {
+        const fake = makeFake();
+        setInlineChips(fake, [
+            { line: 7, id: 'Intro_Scene00_1N6U', isDialogue: true },
+            { line: 8, id: 'Intro_Scene00_A46H', isDialogue: true },
+            { line: 9, id: 'Intro_Scene00_5QHS', isDialogue: false }
+        ], { Intro_Scene00_1N6U: { path: 'a.wav' }, Intro_Scene00_5QHS: { path: 'c.wav' } });
+
+        assert.deepEqual(fake.shown, [
+            { range: 7, options: { id: 'Intro_Scene00_1N6U', hasAudio: true } },
+            { range: 8, options: { id: 'Intro_Scene00_A46H', hasAudio: false } },
+            { range: 9, options: { id: 'Intro_Scene00_5QHS', hasAudio: false } }
+        ]);
+        assert.equal(fake.inlineChipToId.get('dec0'), 'Intro_Scene00_1N6U');
+        assert.equal(fake.inlineChipToId.size, 3);
+    });
+
+    it('replaces the chips shown before, and clears them', () => {
+        const fake = makeFake();
+        setInlineChips(fake, [{ line: 1, id: 'A_B_0001', isDialogue: true }, { line: 2, id: 'A_B_0002', isDialogue: true }], {});
+        setInlineChips(fake, [{ line: 4, id: 'A_B_0003', isDialogue: true }], {});
+        assert.deepEqual([...fake.inlineChipToId.values()], ['A_B_0003']);
+
+        IdPreservationManager.prototype.clearInlineChips.call(fake);
+        assert.equal(fake.inlineChipToId.size, 0);
+        assert.equal(fake.shown.length, 0);
+    });
+});
