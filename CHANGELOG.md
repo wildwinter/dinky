@@ -9,6 +9,8 @@ Entries before 0.2.2 are not documented here - see the [git history](https://git
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-06
+
 ### Added
 - Documentation: [How to rename an Ink file](doc/renaming-files.md). Rename from inside Dinky and then run Edit > Refresh Out-of-Date IDs; a rename made in Explorer or Finder can leave audio files out of step with their lines.
 
